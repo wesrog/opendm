@@ -63,6 +63,11 @@ def tray(x, y):
     return (0, 0, 0, 1.0 if glyph(x, y) else 0.0)
 
 
+def tray_light(x, y):
+    # Linux panels are usually dark and don't recolor icons.
+    return (236, 236, 236, 1.0 if glyph(x, y) else 0.0)
+
+
 def app(x, y):
     if not rounded_rect(x, y, 0.06, 0.06, 0.94, 0.94, 0.20):
         return (0, 0, 0, 0.0)
@@ -74,4 +79,5 @@ def app(x, y):
 
 out = sys.argv[1]
 open(f"{out}/tray.png", "wb").write(render(44, tray))
+open(f"{out}/tray-light.png", "wb").write(render(44, tray_light))
 open(f"{out}/icon.png", "wb").write(render(512, app))

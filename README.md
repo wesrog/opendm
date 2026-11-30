@@ -20,14 +20,14 @@ Early. Developed and tested against a Dell U3224KB on an Apple Silicon Mac.
 | --- | --- | --- |
 | macOS, Apple Silicon | Works | Works |
 | macOS, Intel | Not implemented | Not implemented |
-| Linux | Written, compiles, **never run against a real monitor** | Not tried |
+| Linux | Written, compiles, **never run against a real monitor** | Builds and starts; **never run on a real desktop** |
 | Windows | Written, compiles, **never run at all** | Not tried |
 
 Known macOS limits: the built-in HDMI port on some Macs, and most DisplayLink
 docks, don't pass DDC/CI through.
 
-On Linux, see [docs/ubuntu.md](docs/ubuntu.md) for setup and for binding
-the `opendm` command to a desktop keyboard shortcut.
+On Linux, see [docs/ubuntu.md](docs/ubuntu.md) for the tray app, setup,
+and binding the `opendm` command to a desktop keyboard shortcut.
 
 ## Features
 
@@ -35,10 +35,23 @@ the `opendm` command to a desktop keyboard shortcut.
 - Global keyboard shortcuts for any of them (switch to an input, brightness
   up/down, ...)
 - Launch at login
+- Follow the laptop's brightness: monitors get brighter and dimmer with the
+  built-in screen (brightness keys and automatic adjustment included), with
+  an offset because two panels at the same setting are rarely equally bright
 - Dell extras, on Dell monitors that advertise them: built-in KVM (move the
   USB ports to the other computer), PiP/PbP mode and sub-picture input,
-  swap PiP pictures. Dell doesn't document these; the commands come from
+  PiP position, swap PiP pictures. Dell doesn't document these; the commands come from
   community reverse engineering of sibling models and are **experimental**.
+
+### PiP position
+
+A Dell monitor can only be told "move the PiP window to the next corner",
+and never says where the window is. OpenDM's four corner buttons therefore
+keep count: they assume the order of the monitor's own menu (top right, top
+left, bottom right, bottom left) and step round to the corner you pick. If
+the highlighted corner doesn't match the screen (after using the monitor's
+buttons, say), click "Wrong corner?" and then the corner the window is
+really in.
 
 ### Switching computers with a monitor's KVM
 
@@ -63,8 +76,13 @@ Developer ID, so macOS will refuse the first launch: Control-click the app,
 choose Open, then Open again (or run
 `xattr -dr com.apple.quarantine /Applications/OpenDM.app`).
 
-**Linux.** Download `opendm-cli-…-linux-x86_64.tar.gz` (or `aarch64`), a
-single static binary, and follow [docs/ubuntu.md](docs/ubuntu.md).
+**Ubuntu / Debian.** Download `opendm_…_amd64.deb` (or `arm64`) and install
+it with `sudo apt install ./opendm_*.deb`: the tray app, the `opendm`
+command and the device permissions in one go. See
+[docs/ubuntu.md](docs/ubuntu.md).
+
+**Other Linux.** `opendm-cli-…-linux-x86_64.tar.gz` (or `aarch64`) is the
+command alone, as a single static binary.
 
 **From a checkout on macOS:** `./scripts/install-macos.sh` builds the app
 and installs it into /Applications.
@@ -118,7 +136,7 @@ when reporting a monitor that misbehaves.
 ## Roadmap
 
 - Test and fix the Linux and Windows backends on real hardware; tray app on
-  both
+  Windows
 - Intel Macs
 - More Dell extras (the remaining preset modes and unidentified codes)
 - Window layouts (the "Easy Arrange" idea)

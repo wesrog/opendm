@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenDM
+Comment=Control external monitors: brightness, input, KVM, PiP
+Exec=opendm-app
+Icon=opendm
+Categories=Utility;Settings;HardwareSettings;
+Keywords=monitor;display;brightness;ddc;kvm;
+StartupNotify=false

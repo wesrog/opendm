@@ -1,0 +1,4 @@
+# Let the person at the keyboard talk DDC/CI to their monitors: grant the
+# logged-in user access to the I2C buses that belong to graphics cards.
+# Same rule ddcutil ships.
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x030000", TAG+="uaccess"

@@ -54,7 +54,7 @@
     fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
   }
   svg.icon .solid { fill: currentColor; stroke: none; }
-  .row { display: grid; grid-template-columns: 16px 62px 1fr 28px; align-items: center; gap: 8px; min-height: 28px; }
+  .row { display: grid; grid-template-columns: 16px 68px 1fr 28px; align-items: center; gap: 8px; min-height: 28px; }
   .row > svg.icon, .field > .name svg.icon { color: var(--muted); }
   .row > label, .field > .name { color: var(--muted); }
   .row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
@@ -86,6 +86,24 @@
   .options button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
   .options button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+  .group { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 9px; border: 1px solid var(--line); }
+  .group .commands { margin-top: 0; }
+  .line { display: flex; align-items: center; gap: 8px; }
+  .line > .name { flex: 0 0 52px; color: var(--muted); }
+  .line > .options { flex: 1; }
+  .line.off > .name, .commands.off { opacity: 0.45; }
+  button:disabled { opacity: 0.45; pointer-events: none; }
+  .corners { display: grid; grid-template-columns: repeat(2, 30px); gap: 3px; }
+  .corners button {
+    display: grid; place-items: center; height: 24px; padding: 0;
+    border: 0; border-radius: 6px; background: var(--control); color: var(--fg);
+  }
+  .corners button:hover { background: var(--track); }
+  .corners button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+  .corners button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .corners.calibrating button { outline: 1px dashed var(--accent); outline-offset: 1px; }
+  button.link.small { font-size: 11px; text-align: left; }
+  .row.indent { margin: 4px 0 0 21px; grid-template-columns: 16px 40px 1fr 28px; }
   .commands { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
   button.plain {
     display: flex; align-items: center; gap: 7px; flex: 1 1 auto;

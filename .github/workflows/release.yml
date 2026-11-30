@@ -54,19 +54,38 @@ jobs:
           name: linux-${{ matrix.arch }}
           path: opendm-cli-*.tar.gz
 
+  linux-app:
+    name: Linux tray app (${{ matrix.arch }})
+    # The oldest runner image, so the package also installs on older releases.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-22.04 }
+          - { arch: arm64, runner: ubuntu-22.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - run: ./scripts/bundle-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-app-${{ matrix.arch }}
+          path: target/opendm_*.deb
+
   publish:
     name: Publish release
-    needs: [macos, linux]
+    needs: [macos, linux, linux-app]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-      - run: sha256sum OpenDM-* opendm-cli-* > SHA256SUMS
+      - run: sha256sum OpenDM-* opendm-cli-* opendm_*.deb > SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "OpenDM ${GITHUB_REF_NAME#v}" --generate-notes \
-            OpenDM-* opendm-cli-* SHA256SUMS
+            OpenDM-* opendm-cli-* opendm_*.deb SHA256SUMS

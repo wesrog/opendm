@@ -17,6 +17,10 @@ tauri-plugin-positioner = { version = "2", features = ["tray-icon"] }
 serde_json = "1"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [features]
 # Release builds serve the panel from files embedded in the binary.

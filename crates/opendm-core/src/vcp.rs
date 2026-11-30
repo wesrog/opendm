@@ -32,6 +32,10 @@ pub const DELL_PXP_SWAP_VALUE: u16 = 0xF001;
 /// Written to [`DELL_PXP_MODE`]: move the PiP window to the next corner.
 /// The monitor only offers "next"; there is no way to name a corner.
 pub const DELL_PXP_NEXT_CORNER: u16 = 0x02;
+/// The order "next corner" is assumed to go round in: the order of the
+/// "PIP Location" list in Dell's on-screen menu. The monitor never reports
+/// where the window is, so software has to count steps from a known corner.
+pub const DELL_PIP_CORNERS: [&str; 4] = ["top-right", "top-left", "bottom-right", "bottom-left"];
 
 pub struct Feature {
     pub name: &'static str,

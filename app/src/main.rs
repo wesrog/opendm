@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod builtin;
 mod config;
 
 use std::collections::HashMap;
@@ -12,7 +13,9 @@ use opendm_core::{vcp, Capabilities, Display};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent,
+};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_positioner::{Position, WindowExt};
@@ -30,6 +33,9 @@ const SELECTORS: [u8; 4] = [
 ];
 /// How far one press of a brightness/volume shortcut moves the setting.
 const STEP: i32 = 10;
+/// Largest brightness-sync offset, in percentage points either way.
+const MAX_BRIGHTNESS_OFFSET: i32 = 50;
+const CORNERS: u8 = vcp::DELL_PIP_CORNERS.len() as u8;
 
 #[derive(Default)]
 struct Monitors {
@@ -50,6 +56,9 @@ struct AppState {
     /// hides) the panel, then delivers the click. Remembering when it hid
     /// lets that click close the panel instead of reopening it.
     hidden_at: Mutex<Option<Instant>>,
+    /// Set when the brightness-sync settings change, so the next pass
+    /// writes to the displays even if the built-in brightness hasn't moved.
+    resync: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -61,6 +70,9 @@ struct MonitorView {
     commands: Vec<CommandView>,
     /// Everything on this display a keyboard shortcut can be bound to.
     bindable: Vec<BindableView>,
+    /// For displays whose PiP window can be moved: the corner it is
+    /// believed to be in (index into `vcp::DELL_PIP_CORNERS`).
+    pip_corner: Option<u8>,
     error: Option<String>,
 }
 
@@ -105,6 +117,8 @@ struct BindableView {
 struct SettingsView {
     config: Config,
     launch_at_login: bool,
+    /// Whether this computer has a screen of its own to sync brightness to.
+    has_builtin_display: bool,
 }
 
 fn label(code: u8) -> &'static str {
@@ -143,6 +157,7 @@ fn view(display: &mut Display, cache: &mut HashMap<String, Capabilities>) -> Mon
         selectors: Vec::new(),
         commands: Vec::new(),
         bindable: Vec::new(),
+        pip_corner: None,
         error: None,
     };
     if !cache.contains_key(&id) {
@@ -252,6 +267,9 @@ fn view(display: &mut Display, cache: &mut HashMap<String, Capabilities>) -> Mon
         let known =
             command.vendor.is_none() || command.vendor == display.info.manufacturer.as_deref();
         if known && command.supported_by(caps) {
+            if is_next_corner(command.code, command.value) {
+                out.pip_corner = Some(0);
+            }
             out.commands.push(CommandView {
                 code: command.code,
                 value: command.value,
@@ -272,6 +290,10 @@ fn view(display: &mut Display, cache: &mut HashMap<String, Capabilities>) -> Mon
         out.error = Some("Not responding to DDC/CI".into());
     }
     out
+}
+
+fn is_next_corner(code: u8, value: u16) -> bool {
+    code == vcp::DELL_PXP_MODE && value == vcp::DELL_PXP_NEXT_CORNER
 }
 
 /// Where a toggle between `a` and `b` should go from `current`.
@@ -331,7 +353,7 @@ fn apply_once(
 
 /// Carry out an action. Display handles go stale when a monitor sleeps or is
 /// re-plugged, so on any failure look for displays again and retry once.
-fn apply(state: &AppState, action: &Action) -> Result<(), String> {
+fn apply_unrecorded(state: &AppState, action: &Action) -> Result<(), String> {
     let usb_follows_input = state.config.lock().unwrap().usb_follows_input;
     let mut monitors = state.monitors.lock().unwrap();
     if !monitors.displays.is_empty() && apply_once(&mut monitors, action, usb_follows_input).is_ok()
@@ -342,13 +364,82 @@ fn apply(state: &AppState, action: &Action) -> Result<(), String> {
     apply_once(&mut monitors, action, usb_follows_input)
 }
 
+/// [`apply_unrecorded`], plus keeping count of where the PiP window is.
+fn apply(state: &AppState, action: &Action) -> Result<(), String> {
+    apply_unrecorded(state, action)?;
+    if let Action::Set {
+        display,
+        code,
+        value,
+    } = action
+    {
+        if is_next_corner(*code, *value) {
+            let mut config = state.config.lock().unwrap();
+            let corner = config.pip_corner.entry(display.clone()).or_insert(0);
+            *corner = (*corner + 1) % CORNERS;
+            let _ = config.save(&state.config_path);
+        }
+    }
+    Ok(())
+}
+
 /// Re-scan for displays and read their current settings.
 #[tauri::command(async)]
 fn monitors(state: State<'_, AppState>) -> Result<Vec<MonitorView>, String> {
     let mut guard = state.monitors.lock().unwrap();
     guard.displays = opendm_core::enumerate().map_err(|e| e.to_string())?;
     let Monitors { displays, caps } = &mut *guard;
-    Ok(displays.iter_mut().map(|d| view(d, caps)).collect())
+    let mut views: Vec<MonitorView> = displays.iter_mut().map(|d| view(d, caps)).collect();
+    let config = state.config.lock().unwrap();
+    for view in &mut views {
+        if let (Some(corner), Some(&known)) =
+            (&mut view.pip_corner, config.pip_corner.get(&view.id))
+        {
+            *corner = known % CORNERS;
+        }
+    }
+    Ok(views)
+}
+
+/// Put the PiP window in a corner. The display only understands "next
+/// corner", so step round from where the window is believed to be. With
+/// `moved: false` nothing is sent: the user is telling us where it is.
+#[tauri::command(async)]
+fn set_pip_corner(
+    state: State<'_, AppState>,
+    id: String,
+    corner: u8,
+    moved: bool,
+) -> Result<(), String> {
+    let corner = corner % CORNERS;
+    let known = |state: &AppState| {
+        let config = state.config.lock().unwrap();
+        config.pip_corner.get(&id).copied().unwrap_or(0) % CORNERS
+    };
+    if !moved {
+        let mut config = state.config.lock().unwrap();
+        config.pip_corner.insert(id, corner);
+        return config.save(&state.config_path);
+    }
+    let mut first = true;
+    // Each step is counted as it is sent, so a failure part-way leaves the
+    // count matching the display.
+    while known(&state) != corner {
+        if !first {
+            // The display ignores a second move sent too soon after one.
+            std::thread::sleep(Duration::from_millis(600));
+        }
+        first = false;
+        apply(
+            &state,
+            &Action::Set {
+                display: id.clone(),
+                code: vcp::DELL_PXP_MODE,
+                value: vcp::DELL_PXP_NEXT_CORNER,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -367,6 +458,7 @@ fn settings_view(app: &AppHandle, state: &AppState) -> SettingsView {
     SettingsView {
         config: state.config.lock().unwrap().clone(),
         launch_at_login: app.autolaunch().is_enabled().unwrap_or(false),
+        has_builtin_display: builtin::brightness().is_some(),
     }
 }
 
@@ -429,6 +521,15 @@ fn set_usb_follows_input(state: State<'_, AppState>, on: bool) -> Result<(), Str
 }
 
 #[tauri::command]
+fn set_brightness_sync(state: State<'_, AppState>, on: bool, offset: i32) -> Result<(), String> {
+    let mut config = state.config.lock().unwrap();
+    config.brightness_sync = on;
+    config.brightness_offset = offset.clamp(-MAX_BRIGHTNESS_OFFSET, MAX_BRIGHTNESS_OFFSET);
+    state.resync.store(true, Ordering::Relaxed);
+    config.save(&state.config_path)
+}
+
+#[tauri::command]
 fn set_launch_at_login(app: AppHandle, on: bool) -> Result<(), String> {
     let autolaunch = app.autolaunch();
     let result = if on {
@@ -484,6 +585,27 @@ fn toggle_panel(app: &AppHandle) {
         let _ = panel.hide();
         return;
     }
+    show_panel(app);
+}
+
+/// Top-right corner of the main screen, clear of a top bar. Worked out
+/// from the panel's known width: a window that has never been shown may
+/// not report its size yet.
+fn place_top_right(panel: &WebviewWindow) {
+    let Ok(Some(screen)) = panel.primary_monitor() else {
+        return;
+    };
+    let scale = screen.scale_factor();
+    let x =
+        screen.position().x + screen.size().width as i32 - ((PANEL_WIDTH + 12.0) * scale) as i32;
+    let y = screen.position().y + (40.0 * scale) as i32;
+    let _ = panel.set_position(PhysicalPosition::new(x, y));
+}
+
+fn show_panel(app: &AppHandle) {
+    let Some(panel) = app.get_webview_window(PANEL) else {
+        return;
+    };
     let just_hidden = app
         .state::<AppState>()
         .hidden_at
@@ -493,10 +615,78 @@ fn toggle_panel(app: &AppHandle) {
     if just_hidden {
         return;
     }
-    let _ = panel.move_window(Position::TrayBottomCenter);
+    // Under the tray icon where the system says where that is (macOS,
+    // Windows). Linux trays don't, so use the corner trays live in there.
+    if panel.move_window(Position::TrayBottomCenter).is_err() {
+        place_top_right(&panel);
+    }
     let _ = panel.show();
     let _ = panel.set_focus();
     let _ = panel.emit("panel-shown", ());
+}
+
+/// Set every external display to match a built-in brightness of `level`.
+fn match_brightness(state: &AppState, level: f32, offset: i32) -> Result<(), String> {
+    let mut monitors = state.monitors.lock().unwrap();
+    if monitors.displays.is_empty() {
+        monitors.displays = opendm_core::enumerate().map_err(|e| e.to_string())?;
+    }
+    let mut reached = monitors.displays.is_empty();
+    for display in &mut monitors.displays {
+        let Ok(now) = display.get_vcp(vcp::BRIGHTNESS) else {
+            continue;
+        };
+        let target = builtin::matching_level(level, offset, now.max);
+        if now.current == target || display.set_vcp(vcp::BRIGHTNESS, target).is_ok() {
+            reached = true;
+        }
+    }
+    if !reached {
+        // Stale handles (the display slept or was re-plugged): look again
+        // on the next attempt.
+        monitors.displays.clear();
+        return Err("no display answered".into());
+    }
+    Ok(())
+}
+
+/// Background loop for "follow the built-in display's brightness".
+fn sync_brightness(app: AppHandle) {
+    const POLL: Duration = Duration::from_millis(500);
+    const RETRY: Duration = Duration::from_secs(5);
+    // The built-in level, in percent, that the displays were last set from.
+    let mut synced: Option<i32> = None;
+    let mut not_before = Instant::now();
+    loop {
+        std::thread::sleep(POLL);
+        let state = app.state::<AppState>();
+        let (on, offset) = {
+            let config = state.config.lock().unwrap();
+            (config.brightness_sync, config.brightness_offset)
+        };
+        if state.resync.swap(false, Ordering::Relaxed) {
+            synced = None;
+            not_before = Instant::now();
+        }
+        if !on {
+            synced = None;
+            continue;
+        }
+        let Some(level) = builtin::brightness() else {
+            // Lid closed: leave the displays alone, and match again when
+            // the built-in screen comes back.
+            synced = None;
+            continue;
+        };
+        let percent = (level * 100.0).round() as i32;
+        if synced == Some(percent) || Instant::now() < not_before {
+            continue;
+        }
+        match match_brightness(&state, level, offset) {
+            Ok(()) => synced = Some(percent),
+            Err(_) => not_before = Instant::now() + RETRY,
+        }
+    }
 }
 
 fn on_shortcut(app: &AppHandle, pressed: &Shortcut) {
@@ -524,6 +714,11 @@ fn on_shortcut(app: &AppHandle, pressed: &Shortcut) {
 
 fn main() {
     tauri::Builder::default()
+        // Starting OpenDM again opens the running copy's panel. That makes
+        // the launcher icon a way in on desktops with no tray.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_panel(app)
+        }))
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -544,6 +739,8 @@ fn main() {
             settings,
             bind,
             set_usb_follows_input,
+            set_brightness_sync,
+            set_pip_corner,
             set_launch_at_login,
             resize,
             set_recording,
@@ -571,7 +768,10 @@ fn main() {
                 config_path,
                 recording: AtomicBool::new(false),
                 hidden_at: Mutex::default(),
+                resync: AtomicBool::new(false),
             });
+            let handle = app.handle().clone();
+            std::thread::spawn(move || sync_brightness(handle));
 
             // "Open at login" records where the app was at the time. If it
             // has been moved since (say, into /Applications), point the login
@@ -581,9 +781,18 @@ fn main() {
                 let _ = autolaunch.enable();
             }
 
+            // Linux trays only offer a menu (no click event reaches the
+            // app), so the panel has to be reachable from it.
+            let open = MenuItem::with_id(app, "open", "Show OpenDM", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit OpenDM", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&quit])?;
-            let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            // macOS recolors a template icon to suit the menu bar. Linux
+            // panels show it as drawn, and are usually dark.
+            #[cfg(target_os = "linux")]
+            let icon_bytes: &[u8] = include_bytes!("../icons/tray-light.png");
+            #[cfg(not(target_os = "linux"))]
+            let icon_bytes: &[u8] = include_bytes!("../icons/tray.png");
+            let icon = tauri::image::Image::from_bytes(icon_bytes)?;
 
             TrayIconBuilder::new()
                 .icon(icon)
@@ -591,10 +800,10 @@ fn main() {
                 .tooltip("OpenDM")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| {
-                    if event.id() == "quit" {
-                        app.exit(0);
-                    }
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_panel(app),
+                    "quit" => app.exit(0),
+                    _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
                     let app = tray.app_handle();

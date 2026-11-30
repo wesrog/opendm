@@ -68,6 +68,22 @@ const ICONS = {
   check: [["path", { d: "M3 8.4l3.2 3.2L13 4.6" }]],
 };
 
+/** PiP corners in the order the display steps through them, with where to draw each. */
+const CORNERS = [
+  { name: "Top right", x: 8.4, y: 4.4 },
+  { name: "Top left", x: 3.4, y: 4.4 },
+  { name: "Bottom right", x: 8.4, y: 8.4 },
+  { name: "Bottom left", x: 3.4, y: 8.4 },
+];
+CORNERS.forEach((c, i) => {
+  ICONS[`corner-${i}`] = [
+    ["rect", { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1.5 }],
+    ["rect", { x: c.x, y: c.y, width: 4.2, height: 3.2, rx: 0.5, class: "solid" }],
+  ];
+});
+/** Index into CORNERS for each button, laid out the way the screen is. */
+const CORNER_GRID = [1, 0, 3, 2];
+
 /** Icon for a VCP code, or for one value written to it (`code:value`). */
 const FEATURE_ICONS = {
   0x10: "sun", 0x12: "contrast", 0x62: "volume", 0x60: "input", 0x14: "color", 0xd6: "power",
@@ -160,7 +176,7 @@ function slider(monitor, s) {
   );
 }
 
-function selector(monitor, s) {
+function selector(monitor, s, onChange) {
   const write = writer(monitor.id, s.code);
   const group = el("div", { className: "options", role: "group" });
   group.setAttribute("aria-label", s.label);
@@ -170,6 +186,7 @@ function selector(monitor, s) {
     button.addEventListener("click", () => {
       for (const b of group.children) b.setAttribute("aria-pressed", String(b === button));
       write(option.value);
+      onChange?.(option.value);
     });
     group.append(button);
   }
@@ -190,8 +207,109 @@ function commandRow(monitor, list) {
   return box;
 }
 
+const DELL_PXP_MODE = 0xe9;
+const DELL_PXP_SUB_INPUT = 0xe8;
+const DELL_PXP_SWAP = 0xe5;
+const PIP_WINDOW_MODES = [0x21, 0x22];
+
+/** Four buttons, one per corner, showing where the PiP window is. */
+function cornerPicker(monitor) {
+  let calibrating = false;
+  const grid = el("div", { className: "corners", role: "group" });
+  grid.setAttribute("aria-label", "PiP position");
+  const hint = el("button", { type: "button", className: "link small", textContent: "Wrong corner?" });
+  const mark = (corner) => {
+    for (const b of grid.children) b.setAttribute("aria-pressed", String(Number(b.dataset.corner) === corner));
+  };
+  const setCalibrating = (on) => {
+    calibrating = on;
+    hint.textContent = on ? "Click the corner the PiP is in now" : "Wrong corner?";
+    grid.classList.toggle("calibrating", on);
+  };
+  for (const corner of CORNER_GRID) {
+    const button = el("button", { type: "button", title: CORNERS[corner].name }, icon(`corner-${corner}`));
+    button.dataset.corner = corner;
+    button.setAttribute("aria-label", CORNERS[corner].name);
+    button.addEventListener("click", async () => {
+      const before = monitor.pip_corner;
+      const moved = !calibrating;
+      setCalibrating(false);
+      mark(corner);
+      monitor.pip_corner = corner;
+      writesInFlight++;
+      try {
+        await invoke("set_pip_corner", { id: monitor.id, corner, moved });
+        showError("");
+      } catch (e) {
+        monitor.pip_corner = before;
+        mark(before);
+        showError(e);
+      } finally {
+        writesInFlight--;
+      }
+    });
+    grid.append(button);
+  }
+  mark(monitor.pip_corner);
+  hint.addEventListener("click", () => setCalibrating(!calibrating));
+  return { grid, hint };
+}
+
+/** Everything about PiP/PbP in one box: mode, sub-picture input, position, swap. */
+function pipGroup(monitor) {
+  const mode = monitor.selectors.find((s) => s.code === DELL_PXP_MODE);
+  const input = monitor.selectors.find((s) => s.code === DELL_PXP_SUB_INPUT);
+  const swap = monitor.commands.find((c) => c.code === DELL_PXP_SWAP);
+  const box = el("div", { className: "group" });
+  const line = (name, ...content) => {
+    const row = el("div", { className: "line" }, el("span", { className: "name", textContent: name }), ...content);
+    box.append(row);
+    return row;
+  };
+
+  // Rows that only make sense in some modes, each with the test for when.
+  const dependent = [];
+  const update = (value) => {
+    for (const [row, applies] of dependent) {
+      const on = applies(value);
+      row.classList.toggle("off", !on);
+      for (const b of row.querySelectorAll("button")) b.disabled = !on;
+    }
+  };
+
+  const modeField = selector(monitor, mode, update);
+  box.append(modeField.querySelector(".options"));
+  if (input) {
+    const row = line("Input", selector(monitor, input).querySelector(".options"));
+    dependent.push([row, (value) => value !== 0]);
+  }
+  if (monitor.pip_corner !== null && monitor.pip_corner !== undefined) {
+    const { grid, hint } = cornerPicker(monitor);
+    dependent.push([line("Position", grid, hint), (value) => PIP_WINDOW_MODES.includes(value)]);
+  }
+  if (swap) {
+    const row = el("div", { className: "commands" });
+    row.append(...commandRow(monitor, [swap]).children);
+    box.append(row);
+    dependent.push([row, (value) => value !== 0]);
+  }
+  update(mode.current);
+  return el("div", { className: "field" }, el("span", { className: "name" }, featureIcon(mode.code), mode.label), box);
+}
+
 /** Selectors, each followed by the commands that belong with it. */
 function selectorsAndCommands(monitor) {
+  if (monitor.selectors.some((s) => s.code === DELL_PXP_MODE)) {
+    // PiP gets its own box; lay out everything else, then slot the box in
+    // where the PiP mode selector would have been.
+    const isPip = (code) => [DELL_PXP_MODE, DELL_PXP_SUB_INPUT, DELL_PXP_SWAP].includes(code);
+    const rest = {
+      ...monitor,
+      selectors: monitor.selectors.filter((s) => !isPip(s.code)),
+      commands: monitor.commands.filter((c) => !isPip(c.code)),
+    };
+    return [...selectorsAndCommands(rest), pipGroup(monitor)];
+  }
   const shown = monitor.selectors.map((s) => s.code);
   const homeOf = (c) => (COMMAND_HOME[c.code] ?? []).filter((code) => shown.includes(code)).pop();
   const nodes = [];
@@ -396,7 +514,43 @@ function toggle(title, hint, checked, onChange) {
   return el("label", { className: "toggle" }, input, el("span", {}, title, el("small", { textContent: hint })));
 }
 
-function renderSettings({ config, launch_at_login }) {
+/** "Follow the built-in display" switch, with its offset slider when on. */
+function brightnessSync(config) {
+  const box = el("div", {});
+  const save = (on, offset) => invoke("set_brightness_sync", { on, offset });
+  const input = el("input", { type: "range", min: -50, max: 50, step: 5, value: config.brightness_offset, id: "sync-offset" });
+  const output = el("output", { htmlFor: input.id });
+  const paint = () => {
+    const value = Number(input.value);
+    output.textContent = value > 0 ? `+${value}` : String(value);
+    input.style.setProperty("--fill", `${value + 50}%`);
+  };
+  const row = el(
+    "div",
+    { className: "row indent", hidden: !config.brightness_sync },
+    icon("sun"),
+    el("label", { htmlFor: input.id, textContent: "Offset" }),
+    input,
+    output,
+  );
+  const check = toggle(
+    "Follow the built-in display's brightness",
+    "Monitors get brighter and dimmer with this computer's own screen.",
+    config.brightness_sync,
+    async (on) => {
+      await save(on, Number(input.value));
+      row.hidden = !on;
+      fit();
+    },
+  );
+  input.addEventListener("input", paint);
+  input.addEventListener("change", () => save(true, Number(input.value)).catch(showError));
+  paint();
+  box.append(check, row);
+  return box;
+}
+
+function renderSettings({ config, launch_at_login, has_builtin_display }) {
   stopRecording?.();
   const withBindings = monitors.filter((m) => m.bindable.length > 0);
   $("bindings").replaceChildren(
@@ -418,6 +572,8 @@ function renderSettings({ config, launch_at_login }) {
       ),
     );
   }
+  const canSync = monitors.some((m) => m.sliders.some((s) => s.code === 0x10));
+  if ((has_builtin_display && canSync) || config.brightness_sync) toggles.push(brightnessSync(config));
   toggles.push(
     toggle("Open at login", "Start OpenDM in the menu bar when you log in.", launch_at_login, (on) =>
       invoke("set_launch_at_login", { on }),

@@ -1,5 +1,6 @@
 //! Settings saved between runs, as JSON in the app's config directory.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -13,6 +14,15 @@ pub struct Config {
     /// ports to the next computer. Off by default because many monitors do
     /// this themselves, and doing it twice would move USB straight back.
     pub usb_follows_input: bool,
+    /// Keep external displays as bright as the computer's built-in one.
+    pub brightness_sync: bool,
+    /// Percentage points added to the built-in brightness when syncing,
+    /// because two panels at the same setting are rarely equally bright.
+    pub brightness_offset: i32,
+    /// Where each display's PiP window is believed to be, as an index into
+    /// `vcp::DELL_PIP_CORNERS`, keyed by display ID. Displays can't be
+    /// asked, so this is counted from the moves made here.
+    pub pip_corner: BTreeMap<String, u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,6 +136,9 @@ mod tests {
                 },
             ],
             usb_follows_input: true,
+            brightness_sync: true,
+            brightness_offset: -15,
+            pip_corner: BTreeMap::from([("DEL-1".to_string(), 2)]),
         }
     }
 

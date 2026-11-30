@@ -1,15 +1,41 @@
 # OpenDM on Ubuntu
 
-On Ubuntu the supported piece today is the `opendm` command. Bound to a
-GNOME keyboard shortcut it does the job of the menu-bar app's shortcuts,
-and it works on both Wayland and X11. The menu-bar app itself has not been
-tried on Linux.
+There are two pieces: a tray app with the same panel as the macOS menu-bar
+app, and the `opendm` command. Keyboard shortcuts go through the command,
+bound to a GNOME shortcut, because apps can't claim global shortcuts on
+Wayland.
 
-**The Linux backend compiles and its tests pass, but it has not yet been run
-against a real monitor.** If something below doesn't work, please open an
-issue with the output of `OPENDM_TRACE=1 opendm status`.
+**None of this has been run on a real Linux desktop or against a real
+monitor yet.** The tray app builds and starts in a container; the Linux
+backend compiles and its tests pass. If something below doesn't work,
+please open an issue with the output of `OPENDM_TRACE=1 opendm status`.
 
-## 1. Install
+## The quick way: the .deb
+
+Download `opendm_…_amd64.deb` from the
+[releases page](https://github.com/wesrog/opendm/releases) and install it:
+
+```sh
+sudo apt install ./opendm_*_amd64.deb
+```
+
+That installs the tray app (`opendm-app`, "OpenDM" in the app grid), the
+`opendm` command in `/usr/bin`, loads the `i2c-dev` module now and on every
+boot, and adds a device rule that lets the logged-in user reach the
+monitors. Steps 1 and 2 below are then already done; log out and back in if
+`opendm list` reports a permission problem.
+
+How the tray app differs from the Mac one:
+
+- Clicking the tray icon opens a menu with **Show OpenDM**, rather than the
+  panel directly (Linux trays don't tell apps about clicks).
+- On Wayland the panel opens wherever the desktop puts it, not under the
+  icon (apps can't position their own windows there).
+- On a desktop with no tray, start OpenDM again from the app grid: that
+  opens the running copy's panel.
+- Shortcuts set in the panel only work on X11. On Wayland use step 4.
+
+## 1. Install the command by hand
 
 Download the static binary from the
 [releases page](https://github.com/wesrog/opendm/releases) (`x86_64` for
@@ -77,6 +103,7 @@ otherwise. `opendm status` lists the input names your monitor has.
    ```
    /home/YOUR_USER/.local/bin/opendm toggle input "hdmi 1" thunderbolt
    ```
+   With the .deb the command is simply `opendm toggle input "hdmi 1" thunderbolt`.
 4. Set the shortcut, for example Ctrl+Shift+A, to match the other computer.
 
 If the picture moves but the keyboard and mouse don't, make the command
