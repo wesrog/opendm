@@ -26,8 +26,8 @@ Early. Developed and tested against a Dell U3224KB on an Apple Silicon Mac.
 Known macOS limits: the built-in HDMI port on some Macs, and most DisplayLink
 docks, don't pass DDC/CI through.
 
-Linux needs the `i2c-dev` kernel module loaded and access to `/dev/i2c-*`
-(usually membership of the `i2c` group).
+On Linux, see [docs/ubuntu.md](docs/ubuntu.md) for setup and for binding
+the `opendm` command to a desktop keyboard shortcut.
 
 ## Features
 
@@ -53,6 +53,22 @@ A shortcut only works on the computer whose keyboard is typing it, so
 switching *back* needs OpenDM (or the monitor's own buttons) on the other
 computer too.
 
+## Install
+
+Downloads are on the [releases page](https://github.com/wesrog/opendm/releases).
+
+**macOS (Apple Silicon).** Download `OpenDM-…-macos-arm64.zip`, unzip it and
+move `OpenDM.app` to Applications. The app is not signed with an Apple
+Developer ID, so macOS will refuse the first launch: Control-click the app,
+choose Open, then Open again (or run
+`xattr -dr com.apple.quarantine /Applications/OpenDM.app`).
+
+**Linux.** Download `opendm-cli-…-linux-x86_64.tar.gz` (or `aarch64`), a
+single static binary, and follow [docs/ubuntu.md](docs/ubuntu.md).
+
+**From a checkout on macOS:** `./scripts/install-macos.sh` builds the app
+and installs it into /Applications.
+
 ## Build and run
 
 Needs Rust 1.88 or newer.
@@ -76,6 +92,7 @@ opendm get brightness
 opendm set brightness 60
 opendm set brightness +10      # relative, clamped to the display's range
 opendm set input "hdmi 1"      # by name, or by value: opendm set input 0x11
+opendm toggle input thunderbolt "hdmi 1"   # flip between two inputs
 opendm set pip pbp             # Dell: off, "pip small", "pip large", pbp
 opendm do usb-next             # Dell KVM: USB ports to the next computer
 opendm do pip-swap             # Dell: swap main and sub picture

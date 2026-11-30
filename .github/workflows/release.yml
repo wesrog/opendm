@@ -1,0 +1,72 @@
+name: Release
+
+# Pushing a tag like v0.1.0 builds the downloads and publishes a release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS app and CLI (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check the tag matches the crate version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | sed -n 's/.*"name":"opendm-app","version":"\([^"]*\)".*/\1/p')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != crate version $version"; exit 1; }
+      - run: ./scripts/bundle-macos.sh
+      - run: cargo build --release --locked -p opendm-cli
+      - name: Package
+        run: |
+          ditto -c -k --keepParent target/OpenDM.app "OpenDM-$GITHUB_REF_NAME-macos-arm64.zip"
+          tar -czf "opendm-cli-$GITHUB_REF_NAME-macos-arm64.tar.gz" -C target/release opendm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            OpenDM-*.zip
+            opendm-cli-*.tar.gz
+
+  linux:
+    name: Linux CLI (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      # Static binary: runs on any distribution and release, no dependencies.
+      - run: cargo build --release --locked -p opendm-cli --target ${{ matrix.arch }}-unknown-linux-musl
+      - run: tar -czf "opendm-cli-$GITHUB_REF_NAME-linux-${{ matrix.arch }}.tar.gz" -C target/${{ matrix.arch }}-unknown-linux-musl/release opendm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: opendm-cli-*.tar.gz
+
+  publish:
+    name: Publish release
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: sha256sum OpenDM-* opendm-cli-* > SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "OpenDM ${GITHUB_REF_NAME#v}" --generate-notes \
+            OpenDM-* opendm-cli-* SHA256SUMS

@@ -30,6 +30,13 @@ enum Command {
     /// Change a feature: a number, +N / -N for a relative change, or a name like "hdmi 1"
     #[command(allow_negative_numbers = true)]
     Set { feature: String, value: String },
+    /// Flip a feature between two values, e.g. `toggle input thunderbolt "hdmi 1"`.
+    /// Goes to the second if currently on the first, otherwise to the first.
+    Toggle {
+        feature: String,
+        a: String,
+        b: String,
+    },
     /// Run a one-shot command: usb-next (Dell KVM: move USB to the next computer), pip-swap
     Do { command: String },
     /// Print the display's raw capability string
@@ -77,6 +84,17 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Set { feature, value } => {
             let code = feature_code(&feature)?;
             let target = resolve_value(display, code, &value)?;
+            display.set_vcp(code, target).map_err(|e| e.to_string())
+        }
+        Command::Toggle { feature, a, b } => {
+            let code = feature_code(&feature)?;
+            let a = resolve_value(display, code, &a)?;
+            let b = resolve_value(display, code, &b)?;
+            let now = display.get_vcp(code).map_err(|e| e.to_string())?;
+            // Compare the way the display reports it: enumerated features
+            // only use the low byte.
+            let on_a = now.current == a || (a <= 0xFF && u16::from(now.low()) == a);
+            let target = if on_a { b } else { a };
             display.set_vcp(code, target).map_err(|e| e.to_string())
         }
         Command::Do { command } => {
@@ -193,6 +211,18 @@ fn resolve_value(display: &mut Display, code: u8, input: &str) -> Result<u16, St
         [value] => Ok(value as u16),
         [] => Err(format!("\"{input}\" is not a number or a known value name")),
         _ => {
+            // "hdmi" could be HDMI 1 or 2 in general, but usually only one
+            // exists on this display. Asking it is slow, so only do it now.
+            if let Ok(caps) = display.capabilities() {
+                let present: Vec<u8> = matches
+                    .iter()
+                    .copied()
+                    .filter(|v| caps.values(code).contains(v))
+                    .collect();
+                if let [value] = present[..] {
+                    return Ok(value as u16);
+                }
+            }
             let names: Vec<_> = matches.iter().map(|&v| vcp::value_label(code, v)).collect();
             Err(format!("\"{input}\" is ambiguous: {}", names.join(", ")))
         }

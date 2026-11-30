@@ -571,6 +571,14 @@ fn main() {
                 hidden_at: Mutex::default(),
             });
 
+            // "Open at login" records where the app was at the time. If it
+            // has been moved since (say, into /Applications), point the login
+            // item at where it is now.
+            let autolaunch = app.autolaunch();
+            if autolaunch.is_enabled().unwrap_or(false) {
+                let _ = autolaunch.enable();
+            }
+
             let quit = MenuItem::with_id(app, "quit", "Quit OpenDM", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
