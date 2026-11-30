@@ -458,12 +458,6 @@ fn report_error(message: String) {
 }
 
 #[tauri::command]
-fn tmp_show(window: WebviewWindow) {
-    let _ = window.show();
-    let _ = window.set_focus();
-}
-
-#[tauri::command]
 fn hide_panel(window: WebviewWindow) {
     let _ = window.hide();
 }
@@ -545,7 +539,6 @@ fn main() {
             resize,
             set_recording,
             report_error,
-            tmp_show,
             hide_panel,
             quit
         ])

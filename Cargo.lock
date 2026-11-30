@@ -2346,7 +2346,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "opendm-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "opendm-core",
  "serde",
@@ -2360,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "opendm-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "opendm-core",
@@ -2368,7 +2368,7 @@ dependencies = [
 
 [[package]]
 name = "opendm-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "core-foundation",
  "libc",

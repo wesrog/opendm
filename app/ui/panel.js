@@ -365,10 +365,4 @@ listen("panel-shown", () => {
   showSettings(false);
   refresh();
 });
-refresh().then(async () => {
-  await showSettings(true);
-  window.addEventListener("keydown", (e) => report("TMPDBG keydown code=" + e.code + " key=" + e.key + " ctrl=" + e.ctrlKey + " shift=" + e.shiftKey + " meta=" + e.metaKey + " alt=" + e.altKey), true);
-  await invoke("tmp_show");
-  setTimeout(() => { document.querySelector(".keys").click(); report("TMPDBG recording started, focus=" + document.hasFocus()); }, 1500);
-  setInterval(() => report("TMPDBG state first=" + document.querySelector(".keys").textContent + " err=" + errorBox.textContent), 2500);
-});
+refresh();
