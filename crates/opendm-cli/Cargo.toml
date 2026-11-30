@@ -1,0 +1,15 @@
+[package]
+name = "opendm-cli"
+description = "Command-line monitor control over DDC/CI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "opendm"
+path = "src/main.rs"
+
+[dependencies]
+opendm-core.workspace = true
+clap = { version = "4", features = ["derive"] }

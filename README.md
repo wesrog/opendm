@@ -1,0 +1,107 @@
+# OpenDM
+
+An open-source monitor manager: brightness, contrast, volume, input switching
+and color presets for external displays, from the menu bar or the command
+line. It talks standard DDC/CI, so it works with most monitors, not one
+vendor's.
+
+Not affiliated with or endorsed by Dell.
+
+## Status
+
+Early. Developed and tested against a Dell U3224KB on an Apple Silicon Mac.
+
+| Platform | Command line | Menu-bar app |
+| --- | --- | --- |
+| macOS, Apple Silicon | Works | Works |
+| macOS, Intel | Not implemented | Not implemented |
+| Linux | Written, compiles, **never run against a real monitor** | Not tried |
+| Windows | Written, compiles, **never run at all** | Not tried |
+
+Known macOS limits: the built-in HDMI port on some Macs, and most DisplayLink
+docks, don't pass DDC/CI through.
+
+Linux needs the `i2c-dev` kernel module loaded and access to `/dev/i2c-*`
+(usually membership of the `i2c` group).
+
+## Features
+
+- Brightness, contrast, volume, input, color preset, power
+- Global keyboard shortcuts for any of them (switch to an input, brightness
+  up/down, ...)
+- Launch at login
+- Dell extras, on Dell monitors that advertise them: built-in KVM (move the
+  USB ports to the other computer), PiP/PbP mode and sub-picture input,
+  swap PiP pictures. Dell doesn't document these; the commands come from
+  community reverse engineering of sibling models and are **experimental**.
+
+### Switching computers with a monitor's KVM
+
+In *Shortcuts & settings*, bind a shortcut to "Switch between <this
+computer's input> and <the other's>" (one key that flips back and forth), or
+to "Switch to <input>" for a fixed destination. Many monitors move their USB ports along with the
+input by themselves. If your keyboard and mouse stay behind, turn on
+"Move USB with the input (KVM)", or bind "Switch USB to other computer"
+separately.
+
+A shortcut only works on the computer whose keyboard is typing it, so
+switching *back* needs OpenDM (or the monitor's own buttons) on the other
+computer too.
+
+## Build and run
+
+Needs Rust 1.88 or newer.
+
+```sh
+cargo run -p opendm-app          # menu-bar app
+cargo run -p opendm-cli -- list  # command line
+cargo test
+./scripts/bundle-macos.sh        # release build: target/OpenDM.app
+```
+
+Left-click the menu-bar icon for the panel; right-click to quit. Settings
+are stored in `~/Library/Application Support/org.opendm.app/config.json`.
+
+## Command line
+
+```sh
+opendm list                    # displays that answer DDC/CI
+opendm status                  # current settings and supported values
+opendm get brightness
+opendm set brightness 60
+opendm set brightness +10      # relative, clamped to the display's range
+opendm set input "hdmi 1"      # by name, or by value: opendm set input 0x11
+opendm set pip pbp             # Dell: off, "pip small", "pip large", pbp
+opendm do usb-next             # Dell KVM: USB ports to the next computer
+opendm do pip-swap             # Dell: swap main and sub picture
+opendm get 0xDC                # any VCP code, in hex
+opendm caps                    # the display's raw capability string
+opendm -d u3224 set volume 20  # pick a display by number, name or ID
+```
+
+Set `OPENDM_TRACE=1` to print the raw DDC/CI bytes, which is what to attach
+when reporting a monitor that misbehaves.
+
+## Layout
+
+- `crates/opendm-core`: the DDC/CI protocol, capability-string and EDID
+  parsing (platform independent and unit tested), the feature tables in
+  `vcp.rs`, and one backend per OS in `src/backend/`. macOS and Linux
+  implement `Transport` (write bytes, read bytes); Windows, which hides the
+  bus, implements the higher-level `Control`.
+- `crates/opendm-cli`: the `opendm` command.
+- `app`: the menu-bar app (Tauri; the panel is plain HTML/JS in `app/ui`).
+
+## Roadmap
+
+- Test and fix the Linux and Windows backends on real hardware; tray app on
+  both
+- Intel Macs
+- More Dell extras (the remaining preset modes and unidentified codes)
+- Window layouts (the "Easy Arrange" idea)
+- Webcam, keyboard and mouse settings
+- On-screen feedback when a shortcut fires
+
+## License
+
+MIT or Apache-2.0, at your option.

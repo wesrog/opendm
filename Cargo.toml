@@ -1,0 +1,13 @@
+[workspace]
+# Resolver 3 picks dependency versions that support `rust-version` below.
+resolver = "3"
+members = ["crates/opendm-core", "crates/opendm-cli", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+opendm-core = { path = "crates/opendm-core" }

@@ -1,0 +1,374 @@
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+
+const $ = (id) => document.getElementById(id);
+const list = $("monitors");
+const errorBox = $("error");
+
+const DELL_USB_SWITCH = 0xe7;
+const isMac = navigator.platform.startsWith("Mac");
+
+let monitors = [];
+let writesInFlight = 0;
+let refreshing = false;
+/** Cancels the shortcut capture in progress, if any. */
+let stopRecording = null;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function fit() {
+  // scrollHeight, not the rendered height: the panel is capped at the
+  // window's height, so its rendered height can never ask for more room.
+  const panel = $("panel");
+  invoke("resize", { height: panel.scrollHeight + (panel.offsetHeight - panel.clientHeight) });
+}
+
+function showError(message) {
+  errorBox.textContent = message ? String(message) : "";
+  fit();
+}
+
+// ---------------------------------------------------------------- controls
+
+/**
+ * DDC/CI handles roughly ten commands a second, far fewer than a dragged
+ * slider produces. Send one at a time and, while one is in flight, keep only
+ * the newest value so the display always ends where the slider does.
+ */
+function writer(id, code) {
+  let pending = null;
+  let busy = false;
+  return async (value) => {
+    pending = value;
+    if (busy) return;
+    busy = true;
+    writesInFlight++;
+    while (pending !== null) {
+      const next = pending;
+      pending = null;
+      try {
+        await invoke("set_feature", { id, code, value: next });
+        showError("");
+      } catch (e) {
+        showError(e);
+      }
+    }
+    busy = false;
+    writesInFlight--;
+  };
+}
+
+function slider(monitor, s) {
+  const write = writer(monitor.id, s.code);
+  const input = el("input", { type: "range", min: 0, max: s.max, value: s.current, id: `${monitor.id}-${s.code}` });
+  const output = el("output", { htmlFor: input.id });
+  const paint = () => {
+    output.textContent = input.value;
+    input.style.setProperty("--fill", `${(input.value / s.max) * 100}%`);
+  };
+  input.addEventListener("input", () => {
+    paint();
+    write(Number(input.value));
+  });
+  paint();
+  return el("div", { className: "row" }, el("label", { htmlFor: input.id, textContent: s.label }), input, output);
+}
+
+function selector(monitor, s) {
+  const write = writer(monitor.id, s.code);
+  const group = el("div", { className: "options", role: "group" });
+  group.setAttribute("aria-label", s.label);
+  for (const option of s.options) {
+    const button = el("button", { type: "button", textContent: option.label });
+    button.setAttribute("aria-pressed", String(option.value === s.current));
+    button.addEventListener("click", () => {
+      for (const b of group.children) b.setAttribute("aria-pressed", String(b === button));
+      write(option.value);
+    });
+    group.append(button);
+  }
+  return el("div", { className: "field" }, el("span", { className: "name", textContent: s.label }), group);
+}
+
+function commands(monitor) {
+  if (monitor.commands.length === 0) return [];
+  const box = el("div", { className: "commands" });
+  for (const c of monitor.commands) {
+    const write = writer(monitor.id, c.code);
+    const button = el("button", { type: "button", className: "plain", textContent: c.label });
+    button.addEventListener("click", () => write(c.value));
+    box.append(button);
+  }
+  return [box];
+}
+
+function renderMonitors() {
+  if (monitors.length === 0) {
+    list.replaceChildren(el("p", { className: "note", textContent: "No external displays found." }));
+    return;
+  }
+  list.replaceChildren(
+    ...monitors.map((m) => {
+      const section = el("section", { className: "monitor" }, el("h2", { textContent: m.name }));
+      if (m.error) section.append(el("p", { className: "note", textContent: m.error }));
+      section.append(...m.sliders.map((s) => slider(m, s)), ...m.selectors.map((s) => selector(m, s)), ...commands(m));
+      return section;
+    }),
+  );
+}
+
+async function refresh() {
+  // Re-rendering mid-drag would yank the slider out from under the pointer.
+  if (refreshing || writesInFlight > 0) return;
+  refreshing = true;
+  try {
+    const result = await invoke("monitors");
+    if (writesInFlight === 0) {
+      monitors = result;
+      renderMonitors();
+      if (!$("settings").hidden) renderSettings(await invoke("settings"));
+    }
+    showError("");
+  } catch (e) {
+    showError(e);
+  } finally {
+    refreshing = false;
+    fit();
+  }
+}
+
+// --------------------------------------------------------------- shortcuts
+
+const MODIFIER_CODES = /^(Control|Alt|Shift|Meta|OS)(Left|Right)$/;
+const SYMBOLS = isMac ? { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Super: "⌘" } : { Super: "Win" };
+const KEY_NAMES = {
+  ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→",
+  Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]",
+  Backslash: "\\", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/",
+  Space: "Space", Enter: "↩", Tab: "⇥", Backspace: "⌫", Delete: "⌦",
+};
+
+function heldModifiers(event) {
+  const parts = [];
+  if (event.ctrlKey) parts.push("Ctrl");
+  if (event.altKey) parts.push("Alt");
+  if (event.shiftKey) parts.push("Shift");
+  if (event.metaKey) parts.push("Super");
+  return parts;
+}
+
+/** Accelerator string the backend understands, or null if not bindable. */
+function accelerator(event) {
+  if (MODIFIER_CODES.test(event.code) || !event.code) return null;
+  const parts = heldModifiers(event);
+  // A bare letter as a global shortcut would make that key unusable.
+  const functionKey = /^F\d+$/.test(event.code);
+  const strong = event.ctrlKey || event.altKey || event.metaKey;
+  if (!strong && !functionKey) return null;
+  return [...parts, event.code].join("+");
+}
+
+function pretty(keys) {
+  const parts = keys.split("+");
+  const code = parts.pop();
+  const key = KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, "").replace(/^Numpad/, "Num ");
+  const mods = parts.map((m) => SYMBOLS[m] ?? m);
+  return isMac ? mods.join("") + key : [...mods, key].join("+");
+}
+
+const sameAction = (a, b) =>
+  ["type", "display", "code", "value", "delta", "a", "b"].every((key) => a[key] === b[key]);
+
+function bindingRow(bindable, config) {
+  const bound = config.shortcuts.find((b) => sameAction(b.action, bindable.action));
+  const keys = el("button", {
+    type: "button",
+    className: bound ? "keys set" : "keys",
+    textContent: bound ? pretty(bound.keys) : "Add",
+  });
+  keys.setAttribute("aria-label", `Shortcut for ${bindable.label}: ${bound ? pretty(bound.keys) : "none"}`);
+
+  const save = async (value) => {
+    try {
+      renderSettings(await invoke("bind", { action: bindable.action, keys: value }));
+      showError("");
+    } catch (e) {
+      showError(e);
+    }
+  };
+
+  keys.addEventListener("click", () => {
+    stopRecording?.();
+    const before = keys.textContent;
+    keys.textContent = "Type keys…";
+    keys.classList.add("recording");
+    invoke("set_recording", { on: true });
+
+    // Echo the modifiers as they go down, so it's visible that key presses
+    // are arriving. If they show but the final key never lands, another
+    // app has claimed that combination system-wide.
+    const echo = (event) => {
+      const held = heldModifiers(event);
+      keys.textContent = held.length ? pretty([...held, ""].join("+")) + "…" : "Type keys…";
+    };
+    const onKey = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.code === "Escape") return stopRecording();
+      const combo = accelerator(event);
+      if (!combo) {
+        echo(event);
+        if (!MODIFIER_CODES.test(event.code)) showError(`Add ${isMac ? "⌃, ⌥ or ⌘" : "Ctrl, Alt or Win"} to the shortcut.`);
+        return;
+      }
+      stopRecording();
+      save(combo);
+    };
+    stopRecording = () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", echo, true);
+      keys.textContent = before;
+      keys.classList.remove("recording");
+      invoke("set_recording", { on: false });
+      stopRecording = null;
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", echo, true);
+  });
+
+  const clear = el("button", { type: "button", className: "clear", textContent: "×", hidden: !bound });
+  clear.setAttribute("aria-label", `Remove shortcut for ${bindable.label}`);
+  clear.addEventListener("click", () => save(null));
+
+  return el("div", { className: "binding" }, el("span", { textContent: bindable.label }), keys, clear);
+}
+
+/** Which categories the user has opened or closed, by `display:category`. */
+const openState = new Map();
+
+/** One collapsible group of shortcuts per category, in first-seen order. */
+function categories(monitor, config) {
+  const groups = new Map();
+  for (const b of monitor.bindable) {
+    if (!groups.has(b.category)) groups.set(b.category, []);
+    groups.get(b.category).push(b);
+  }
+  const isBound = (b) => config.shortcuts.some((s) => sameAction(s.action, b.action));
+  const anyBound = monitor.bindable.some(isBound);
+
+  return [...groups].map(([name, items], index) => {
+    const key = `${monitor.id}:${name}`;
+    const count = items.filter(isBound).length;
+    // Until the user says otherwise: show the groups that have shortcuts,
+    // or just the first group when nothing is set up yet.
+    const open = openState.get(key) ?? (anyBound ? count > 0 : index === 0);
+    const summary = el(
+      "summary",
+      {},
+      el("span", { textContent: name }),
+      el("span", { className: "count", textContent: count ? `${count} set` : "" }),
+    );
+    const details = el("details", { open }, summary, ...items.map((b) => bindingRow(b, config)));
+    details.addEventListener("toggle", () => {
+      openState.set(key, details.open);
+      if (!details.open) stopRecording?.();
+      fit();
+    });
+    return details;
+  });
+}
+
+function toggle(title, hint, checked, onChange) {
+  const input = el("input", { type: "checkbox", checked });
+  input.addEventListener("change", async () => {
+    try {
+      await onChange(input.checked);
+      showError("");
+    } catch (e) {
+      input.checked = !input.checked;
+      showError(e);
+    }
+  });
+  return el("label", { className: "toggle" }, input, el("span", {}, title, el("small", { textContent: hint })));
+}
+
+function renderSettings({ config, launch_at_login }) {
+  stopRecording?.();
+  const withBindings = monitors.filter((m) => m.bindable.length > 0);
+  $("bindings").replaceChildren(
+    ...(withBindings.length === 0
+      ? [el("p", { className: "note", textContent: "Connect a display to set up shortcuts for it." })]
+      : withBindings.map((m) =>
+          el("section", { className: "monitor" }, el("h2", { textContent: m.name }), ...categories(m, config)),
+        )),
+  );
+
+  const toggles = [];
+  if (monitors.some((m) => m.commands.some((c) => c.code === DELL_USB_SWITCH))) {
+    toggles.push(
+      toggle(
+        "Move USB with the input (KVM)",
+        "Turn on only if your keyboard and mouse stay behind when you switch input.",
+        config.usb_follows_input,
+        (on) => invoke("set_usb_follows_input", { on }),
+      ),
+    );
+  }
+  toggles.push(
+    toggle("Open at login", "Start OpenDM in the menu bar when you log in.", launch_at_login, (on) =>
+      invoke("set_launch_at_login", { on }),
+    ),
+  );
+  $("toggles").replaceChildren(...toggles);
+  fit();
+}
+
+async function showSettings(open) {
+  stopRecording?.();
+  if (open) {
+    try {
+      renderSettings(await invoke("settings"));
+    } catch (e) {
+      return showError(e);
+    }
+  }
+  $("settings").hidden = !open;
+  $("main").hidden = open;
+  showError("");
+}
+
+// ------------------------------------------------------------------ wiring
+
+const report = (message) => invoke("report_error", { message: String(message) });
+window.addEventListener("error", (e) => report(`${e.message} (${e.filename}:${e.lineno})`));
+window.addEventListener("unhandledrejection", (e) => report(e.reason));
+
+$("open-settings").addEventListener("click", () => showSettings(true));
+$("close-settings").addEventListener("click", () => showSettings(false));
+$("quit").addEventListener("click", () => invoke("quit"));
+
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("settings").hidden) showSettings(false);
+  else invoke("hide_panel");
+});
+window.addEventListener("contextmenu", (e) => e.preventDefault());
+// The panel hides when it loses focus. Go back to the controls then, so it
+// never reopens on the settings screen (and never flashes it on the way in).
+window.addEventListener("blur", () => showSettings(false));
+
+listen("panel-shown", () => {
+  showSettings(false);
+  refresh();
+});
+refresh().then(async () => {
+  await showSettings(true);
+  window.addEventListener("keydown", (e) => report("TMPDBG keydown code=" + e.code + " key=" + e.key + " ctrl=" + e.ctrlKey + " shift=" + e.shiftKey + " meta=" + e.metaKey + " alt=" + e.altKey), true);
+  await invoke("tmp_show");
+  setTimeout(() => { document.querySelector(".keys").click(); report("TMPDBG recording started, focus=" + document.hasFocus()); }, 1500);
+  setInterval(() => report("TMPDBG state first=" + document.querySelector(".keys").textContent + " err=" + errorBox.textContent), 2500);
+});
