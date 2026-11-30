@@ -29,6 +29,9 @@ pub const DELL_PXP_MODE: u8 = 0xE9;
 
 pub const DELL_USB_SWITCH_NEXT: u16 = 0xFF00;
 pub const DELL_PXP_SWAP_VALUE: u16 = 0xF001;
+/// Written to [`DELL_PXP_MODE`]: move the PiP window to the next corner.
+/// The monitor only offers "next"; there is no way to name a corner.
+pub const DELL_PXP_NEXT_CORNER: u16 = 0x02;
 
 pub struct Feature {
     pub name: &'static str,
@@ -90,6 +93,8 @@ pub const FEATURES: &[Feature] = &[
 /// rather than storing a setting.
 pub struct Command {
     pub name: &'static str,
+    /// Short label for a button.
+    pub title: &'static str,
     pub code: u8,
     pub value: u16,
     pub description: &'static str,
@@ -99,6 +104,7 @@ pub struct Command {
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "usb-next",
+        title: "Switch USB to other computer",
         code: DELL_USB_SWITCH,
         value: DELL_USB_SWITCH_NEXT,
         description: "KVM: move the monitor's USB ports to the next computer",
@@ -106,12 +112,32 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "pip-swap",
+        title: "Swap pictures",
         code: DELL_PXP_SWAP,
         value: DELL_PXP_SWAP_VALUE,
         description: "Swap the main and sub pictures in PiP/PbP",
         vendor: Some(DELL),
     },
+    Command {
+        name: "pip-move",
+        title: "Move PiP to next corner",
+        code: DELL_PXP_MODE,
+        value: DELL_PXP_NEXT_CORNER,
+        description: "Move the PiP window to the next corner of the screen",
+        vendor: Some(DELL),
+    },
 ];
+
+impl Command {
+    /// Whether a display with these capabilities takes this command. Where
+    /// the display lists the values a code accepts, a one-byte command
+    /// value has to be among them.
+    pub fn supported_by(&self, caps: &crate::Capabilities) -> bool {
+        let listed = caps.values(self.code);
+        caps.supports(self.code)
+            && (listed.is_empty() || self.value > 0xFF || listed.contains(&(self.value as u8)))
+    }
+}
 
 pub fn feature_by_name(name: &str) -> Option<&'static Feature> {
     FEATURES.iter().find(|f| f.name.eq_ignore_ascii_case(name))
@@ -164,7 +190,8 @@ pub fn value_name(code: u8, value: u8) -> Option<&'static str> {
         (POWER_MODE, 0x04) => "Off",
         (POWER_MODE, 0x05) => "Off (hard)",
 
-        // Other values some models list (0x01, 0x02, 0x23) are unidentified.
+        // 0x01 (toggle PiP size) and 0x02 (next corner) are commands, not
+        // modes. 0x23, which some models list, is unidentified.
         (DELL_PXP_MODE, 0x00) => "Off",
         (DELL_PXP_MODE, 0x21) => "PiP small",
         (DELL_PXP_MODE, 0x22) => "PiP large",

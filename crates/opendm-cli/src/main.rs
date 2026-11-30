@@ -37,7 +37,7 @@ enum Command {
         a: String,
         b: String,
     },
-    /// Run a one-shot command: usb-next (Dell KVM: move USB to the next computer), pip-swap
+    /// Run a one-shot command: usb-next (Dell KVM: move USB to the next computer), pip-swap, pip-move
     Do { command: String },
     /// Print the display's raw capability string
     Caps,
@@ -256,7 +256,7 @@ fn status(display: &mut Display) -> Result<(), String> {
     }
     for cmd in vcp::COMMANDS {
         let known = cmd.vendor.is_none() || cmd.vendor == manufacturer.as_deref();
-        if known && caps.as_ref().is_none_or(|c| c.supports(cmd.code)) {
+        if known && caps.as_ref().is_none_or(|c| cmd.supported_by(c)) {
             println!("  do {:<10}{}", cmd.name, cmd.description);
         }
     }

@@ -22,7 +22,12 @@ use config::{Action, Binding, Config};
 const PANEL: &str = "panel";
 const PANEL_WIDTH: f64 = 320.0;
 const SLIDERS: [u8; 3] = [vcp::BRIGHTNESS, vcp::CONTRAST, vcp::VOLUME];
-const SELECTORS: [u8; 3] = [vcp::INPUT_SOURCE, vcp::COLOR_PRESET, vcp::DELL_PXP_MODE];
+const SELECTORS: [u8; 4] = [
+    vcp::INPUT_SOURCE,
+    vcp::COLOR_PRESET,
+    vcp::DELL_PXP_MODE,
+    vcp::DELL_PXP_SUB_INPUT,
+];
 /// How far one press of a brightness/volume shortcut moves the setting.
 const STEP: i32 = 10;
 
@@ -110,8 +115,7 @@ fn label(code: u8) -> &'static str {
         vcp::INPUT_SOURCE => "Input",
         vcp::COLOR_PRESET => "Color",
         vcp::DELL_PXP_MODE => "PiP / PbP",
-        vcp::DELL_USB_SWITCH => "Switch USB to other computer",
-        vcp::DELL_PXP_SWAP => "Swap PiP pictures",
+        vcp::DELL_PXP_SUB_INPUT => "PiP input",
         _ => "",
     }
 }
@@ -121,7 +125,7 @@ fn category(code: u8) -> &'static str {
         vcp::INPUT_SOURCE | vcp::DELL_USB_SWITCH => "Inputs & KVM",
         vcp::BRIGHTNESS | vcp::CONTRAST | vcp::VOLUME => "Brightness & sound",
         vcp::COLOR_PRESET => "Color",
-        vcp::DELL_PXP_MODE | vcp::DELL_PXP_SWAP => "PiP / PbP",
+        vcp::DELL_PXP_MODE | vcp::DELL_PXP_SUB_INPUT | vcp::DELL_PXP_SWAP => "PiP / PbP",
         _ => "Other",
     }
 }
@@ -186,8 +190,13 @@ fn view(display: &mut Display, cache: &mut HashMap<String, Capabilities>) -> Mon
         }
         // Vendor codes list values nobody has identified; a button that
         // just says "0x01" helps no one, so only offer the named ones.
-        let options: Vec<OptionView> = caps
-            .values(code)
+        // Displays don't list values for the PiP input; it takes the same
+        // ones as the main input.
+        let listed = match caps.values(code) {
+            [] if code == vcp::DELL_PXP_SUB_INPUT => caps.values(vcp::INPUT_SOURCE),
+            values => values,
+        };
+        let options: Vec<OptionView> = listed
             .iter()
             .filter(|&&value| code < 0xE0 || vcp::value_name(code, value).is_some())
             .map(|&value| OptionView {
@@ -242,15 +251,15 @@ fn view(display: &mut Display, cache: &mut HashMap<String, Capabilities>) -> Mon
     for command in vcp::COMMANDS {
         let known =
             command.vendor.is_none() || command.vendor == display.info.manufacturer.as_deref();
-        if known && caps.supports(command.code) {
+        if known && command.supported_by(caps) {
             out.commands.push(CommandView {
                 code: command.code,
                 value: command.value,
-                label: label(command.code),
+                label: command.title,
             });
             out.bindable.push(BindableView {
                 category: category(command.code),
-                label: label(command.code).to_string(),
+                label: command.title.to_string(),
                 action: Action::Set {
                     display: id.clone(),
                     code: command.code,

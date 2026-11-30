@@ -96,6 +96,7 @@ opendm toggle input thunderbolt "hdmi 1"   # flip between two inputs
 opendm set pip pbp             # Dell: off, "pip small", "pip large", pbp
 opendm do usb-next             # Dell KVM: USB ports to the next computer
 opendm do pip-swap             # Dell: swap main and sub picture
+opendm do pip-move             # Dell: move the PiP window to the next corner
 opendm get 0xDC                # any VCP code, in hex
 opendm caps                    # the display's raw capability string
 opendm -d u3224 set volume 20  # pick a display by number, name or ID

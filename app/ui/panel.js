@@ -20,6 +20,81 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// ------------------------------------------------------------------- icons
+
+const SVG = "http://www.w3.org/2000/svg";
+/** 16×16 line icons: each entry is a list of [tag, attributes]. */
+const ICONS = {
+  display: [["rect", { x: 1.5, y: 2.5, width: 13, height: 8.5, rx: 1.5 }], ["path", { d: "M8 11v2.5M5.5 13.5h5" }]],
+  sun: [
+    ["circle", { cx: 8, cy: 8, r: 2.6 }],
+    ["path", { d: "M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" }],
+  ],
+  contrast: [["circle", { cx: 8, cy: 8, r: 5.8 }], ["path", { d: "M8 2.2a5.8 5.8 0 0 1 0 11.6z", class: "solid" }]],
+  volume: [
+    ["path", { d: "M2 6.2h2.4L7.8 3.4v9.2L4.4 9.8H2z" }],
+    ["path", { d: "M10.4 5.8a3.2 3.2 0 0 1 0 4.4M12.3 3.9a5.9 5.9 0 0 1 0 8.2" }],
+  ],
+  input: [
+    ["path", { d: "M9.5 2.5h3A1.5 1.5 0 0 1 14 4v8a1.5 1.5 0 0 1-1.5 1.5h-3" }],
+    ["path", { d: "M2 8h8M7.2 5.2L10 8l-2.8 2.8" }],
+  ],
+  color: [["path", { d: "M8 1.8c2.6 3 4.2 5.2 4.2 7.4a4.2 4.2 0 0 1-8.4 0c0-2.2 1.6-4.4 4.2-7.4z" }]],
+  power: [["path", { d: "M8 1.8v5.6M4.6 4.2a5.2 5.2 0 1 0 6.8 0" }]],
+  pip: [
+    ["rect", { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1.5 }],
+    ["rect", { x: 8.2, y: 7.8, width: 4.6, height: 3.8, rx: 0.6, class: "solid" }],
+  ],
+  "pip-input": [
+    ["rect", { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1.5 }],
+    ["rect", { x: 8.2, y: 7.8, width: 4.6, height: 3.8, rx: 0.6 }],
+    ["path", { d: "M3.6 5h3.2M5.4 3.6L6.8 5 5.4 6.4" }],
+  ],
+  swap: [["path", { d: "M2.5 5.2h10.5M10.6 2.8L13 5.2l-2.4 2.4M13.5 10.8H3M5.4 8.4L3 10.8l2.4 2.4" }]],
+  corner: [
+    ["rect", { x: 1.5, y: 2.5, width: 13, height: 11, rx: 1.5 }],
+    ["rect", { x: 8.6, y: 4.4, width: 4, height: 3, rx: 0.5, class: "solid" }],
+    ["path", { d: "M6.6 5.9H4v5.2h6.6V9.6M9.2 8.6l1.4-1.2" }],
+  ],
+  keyboard: [
+    ["rect", { x: 1.5, y: 4, width: 13, height: 8, rx: 1.5 }],
+    ["path", { d: "M4.2 6.8h.01M6.7 6.8h.01M9.3 6.8h.01M11.8 6.8h.01M5 9.4h6" }],
+  ],
+  sliders: [
+    ["path", { d: "M2 4.5h6.6M12.4 4.5H14M2 11.5h1.6M7.4 11.5H14" }],
+    ["circle", { cx: 10.5, cy: 4.5, r: 1.9 }],
+    ["circle", { cx: 5.5, cy: 11.5, r: 1.9 }],
+  ],
+  check: [["path", { d: "M3 8.4l3.2 3.2L13 4.6" }]],
+};
+
+/** Icon for a VCP code, or for one value written to it (`code:value`). */
+const FEATURE_ICONS = {
+  0x10: "sun", 0x12: "contrast", 0x62: "volume", 0x60: "input", 0x14: "color", 0xd6: "power",
+  0xe9: "pip", 0xe8: "pip-input", 0xe7: "keyboard", 0xe5: "swap", "233:2": "corner",
+};
+const CATEGORY_ICONS = {
+  "Inputs & KVM": "input", "Brightness & sound": "sun", Color: "color", "PiP / PbP": "pip",
+};
+
+/** A decorative icon; the text beside it carries the meaning. */
+function icon(name) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [tag, attrs] of ICONS[name] ?? []) {
+    const shape = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attrs)) shape.setAttribute(key, value);
+    svg.append(shape);
+  }
+  return svg;
+}
+
+const featureIcon = (code, value) => icon(FEATURE_ICONS[`${code}:${value}`] ?? FEATURE_ICONS[code]);
+
+for (const node of document.querySelectorAll("[data-icon]")) node.prepend(icon(node.dataset.icon));
+
 function fit() {
   // scrollHeight, not the rendered height: the panel is capped at the
   // window's height, so its rendered height can never ask for more room.
@@ -75,7 +150,14 @@ function slider(monitor, s) {
     write(Number(input.value));
   });
   paint();
-  return el("div", { className: "row" }, el("label", { htmlFor: input.id, textContent: s.label }), input, output);
+  return el(
+    "div",
+    { className: "row" },
+    featureIcon(s.code),
+    el("label", { htmlFor: input.id, textContent: s.label }),
+    input,
+    output,
+  );
 }
 
 function selector(monitor, s) {
@@ -91,19 +173,36 @@ function selector(monitor, s) {
     });
     group.append(button);
   }
-  return el("div", { className: "field" }, el("span", { className: "name", textContent: s.label }), group);
+  return el("div", { className: "field" }, el("span", { className: "name" }, featureIcon(s.code), s.label), group);
 }
 
-function commands(monitor) {
-  if (monitor.commands.length === 0) return [];
+/** Which selector a command's button sits under (the last one present). */
+const COMMAND_HOME = { 0xe7: [0x60], 0xe5: [0xe9, 0xe8], 0xe9: [0xe9, 0xe8] };
+
+function commandRow(monitor, list) {
   const box = el("div", { className: "commands" });
-  for (const c of monitor.commands) {
+  for (const c of list) {
     const write = writer(monitor.id, c.code);
-    const button = el("button", { type: "button", className: "plain", textContent: c.label });
+    const button = el("button", { type: "button", className: "plain" }, featureIcon(c.code, c.value), c.label);
     button.addEventListener("click", () => write(c.value));
     box.append(button);
   }
-  return [box];
+  return box;
+}
+
+/** Selectors, each followed by the commands that belong with it. */
+function selectorsAndCommands(monitor) {
+  const shown = monitor.selectors.map((s) => s.code);
+  const homeOf = (c) => (COMMAND_HOME[c.code] ?? []).filter((code) => shown.includes(code)).pop();
+  const nodes = [];
+  for (const s of monitor.selectors) {
+    nodes.push(selector(monitor, s));
+    const here = monitor.commands.filter((c) => homeOf(c) === s.code);
+    if (here.length) nodes.push(commandRow(monitor, here));
+  }
+  const rest = monitor.commands.filter((c) => homeOf(c) === undefined);
+  if (rest.length) nodes.push(commandRow(monitor, rest));
+  return nodes;
 }
 
 function renderMonitors() {
@@ -113,9 +212,9 @@ function renderMonitors() {
   }
   list.replaceChildren(
     ...monitors.map((m) => {
-      const section = el("section", { className: "monitor" }, el("h2", { textContent: m.name }));
+      const section = el("section", { className: "monitor" }, el("h2", {}, icon("display"), m.name));
       if (m.error) section.append(el("p", { className: "note", textContent: m.error }));
-      section.append(...m.sliders.map((s) => slider(m, s)), ...m.selectors.map((s) => selector(m, s)), ...commands(m));
+      section.append(...m.sliders.map((s) => slider(m, s)), ...selectorsAndCommands(m));
       return section;
     }),
   );
@@ -269,6 +368,7 @@ function categories(monitor, config) {
     const summary = el(
       "summary",
       {},
+      icon(CATEGORY_ICONS[name] ?? "sliders"),
       el("span", { textContent: name }),
       el("span", { className: "count", textContent: count ? `${count} set` : "" }),
     );
@@ -303,7 +403,7 @@ function renderSettings({ config, launch_at_login }) {
     ...(withBindings.length === 0
       ? [el("p", { className: "note", textContent: "Connect a display to set up shortcuts for it." })]
       : withBindings.map((m) =>
-          el("section", { className: "monitor" }, el("h2", { textContent: m.name }), ...categories(m, config)),
+          el("section", { className: "monitor" }, el("h2", {}, icon("display"), m.name), ...categories(m, config)),
         )),
   );
 

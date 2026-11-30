@@ -9,7 +9,7 @@ use crate::proto::VcpValue;
 use crate::{Error, Result};
 
 const CAPABILITIES: &str = "(prot(monitor)type(lcd)model(DEMO)cmds(01 02 03 07 0C E3 F3)\
-    vcp(10 12 14(01 04 05 06 08 0B) 60(19 10 11) 62 D6(01 04 05) E5 E7 E8 E9(00 01 21 22 24))\
+    vcp(10 12 14(01 04 05 06 08 0B) 60(19 10 11) 62 D6(01 04 05) E5 E7 E8 E9(00 01 02 21 22 24))\
     mccs_ver(2.1))";
 
 struct Demo(HashMap<u8, VcpValue>);
@@ -27,7 +27,13 @@ impl Control for Demo {
             .0
             .get_mut(&code)
             .ok_or(Error::UnsupportedFeature(code))?;
-        entry.current = value;
+        // One-shot commands act on the display without becoming its state.
+        let is_command = crate::vcp::COMMANDS
+            .iter()
+            .any(|c| c.code == code && c.value == value);
+        if !is_command {
+            entry.current = value;
+        }
         Ok(())
     }
 
