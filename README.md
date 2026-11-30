@@ -7,6 +7,11 @@ vendor's.
 
 Not affiliated with or endorsed by Dell.
 
+<p>
+  <img src="docs/panel.png" width="340" alt="The OpenDM menu-bar panel for a Dell U3224KB: brightness, contrast and volume sliders, input, color preset and PiP/PbP buttons, and buttons to switch USB to the other computer and swap PiP pictures.">
+  <img src="docs/shortcuts.png" width="340" align="top" alt="The Shortcuts &amp; settings screen: collapsible shortcut groups for Brightness &amp; sound, Inputs &amp; KVM (3 set), Color and PiP/PbP, plus options to move USB with the input and to open at login.">
+</p>
+
 ## Status
 
 Early. Developed and tested against a Dell U3224KB on an Apple Silicon Mac.
